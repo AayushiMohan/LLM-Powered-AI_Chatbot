@@ -619,7 +619,7 @@ body {
   border-radius: 12px;
   background: var(--surface2);
   border: 1px solid var(--border);
-  font-size: 18px;
+  color: var(--text);
   cursor: pointer;
   flex-shrink: 0;
   display: flex;
@@ -627,10 +627,11 @@ body {
   justify-content: center;
   transition: border-color 0.2s, background-color 0.2s;
 }
-.mic-btn:hover { border-color: var(--accent); }
+.mic-btn:hover { border-color: var(--accent); color: var(--accent); }
 .mic-btn.listening {
   background: rgba(248, 113, 113, 0.18);
   border-color: #f87171;
+  color: #f87171;
   animation: micPulse 1.2s infinite;
 }
 @keyframes micPulse {
