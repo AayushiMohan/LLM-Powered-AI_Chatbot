@@ -5,6 +5,12 @@ import "./App.css";
 const API_URL = process.env.REACT_APP_API_URL || "http://localhost:5000";
 const TOKEN_KEY = "shiva_token";
 
+// Voice input uses the browser's built-in speech recognition (Chrome, Edge, Safari).
+// Where it isn't available (e.g. Firefox) the mic button is simply hidden.
+const SpeechRecognition =
+  typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+const SPEECH_LANG = "en-IN"; // use "hi-IN" for Hindi
+
 // fetch wrapper that attaches the login token
 const authFetch = (token, path, options = {}) =>
   fetch(`${API_URL}${path}`, {
@@ -162,7 +168,7 @@ function AuthScreen({ onAuth, theme }) {
       <div className="auth-wrap">
         <form className="auth-card" onSubmit={submit}>
           <div className="logo auth-logo">S</div>
-          <h2>{mode === "login" ? "Welcome" : "Create your account"}</h2>
+          <h2>{mode === "login" ? "Welcome back" : "Create your account"}</h2>
           <p className="auth-sub">
             {mode === "login"
               ? "Log in to chat with Shiva and your documents."
@@ -237,8 +243,10 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [theme, setTheme] = useState("dark");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [listening, setListening] = useState(false);
   const bottomRef = useRef(null);
   const abortRef = useRef(null);
+  const recognitionRef = useRef(null);
 
   const welcome = (name) => ({
     role: "assistant",
@@ -339,6 +347,8 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
+  useEffect(() => () => recognitionRef.current?.abort(), []);
+
   const selectChat = async (id) => {
     if (streaming) return;
     setSidebarOpen(false);
@@ -401,6 +411,8 @@ export default function App() {
       { id: assistantId, role: "assistant", content: "" },
     ]);
     setInput("");
+    recognitionRef.current?.abort();
+    setListening(false);
     setLoading(true);
     setStreaming(true);
     const controller = new AbortController();
@@ -483,6 +495,45 @@ export default function App() {
   };
 
   const stopGenerating = () => abortRef.current?.abort();
+
+  // Mic: speech is typed into the message box live, so the user can edit before sending
+  const toggleMic = () => {
+    if (!SpeechRecognition) return;
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const rec = new SpeechRecognition();
+    rec.lang = SPEECH_LANG;
+    rec.interimResults = true;
+    rec.continuous = false;
+
+    const base = input.trim() ? input.trim() + " " : "";
+    rec.onresult = (e) => {
+      let transcript = "";
+      for (let i = 0; i < e.results.length; i++) transcript += e.results[i][0].transcript;
+      setInput(base + transcript);
+    };
+    rec.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        setMessages(prev => [...prev, {
+          role: "assistant",
+          content: "⚠️ Microphone access is blocked. Allow the microphone for this site in your browser settings and try again.",
+        }]);
+      }
+    };
+    rec.onend = () => setListening(false);
+
+    recognitionRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+    } catch (err) {
+      setListening(false);
+    }
+  };
 
   const handleKey = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -595,12 +646,21 @@ export default function App() {
         <footer className="input-area">
           <textarea
             className="input"
-            placeholder="Message Shiva... (Enter to send, Shift+Enter for new line)"
+            placeholder={listening ? "Listening… speak now" : "Message Shiva... (Enter to send, Shift+Enter for new line)"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKey}
             rows={1}
           />
+          {SpeechRecognition && (
+            <button
+              className={`mic-btn ${listening ? "listening" : ""}`}
+              onClick={toggleMic}
+              title={listening ? "Stop listening" : "Speak your message"}
+            >
+              🎤
+            </button>
+          )}
           {streaming ? (
             <button className="send-btn stop" onClick={stopGenerating} title="Stop generating">
               ■
