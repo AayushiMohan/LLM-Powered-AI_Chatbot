@@ -18,6 +18,26 @@ const authFetch = (token, path, options = {}) =>
     headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
   });
 
+function MicIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+      <line x1="12" y1="18" x2="12" y2="22" />
+      <line x1="8" y1="22" x2="16" y2="22" />
+    </svg>
+  );
+}
+
+function StopSquareIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="14" rx="3" />
+    </svg>
+  );
+}
+
 function TypingIndicator() {
   return (
     <div className="message assistant">
@@ -247,6 +267,9 @@ export default function App() {
   const bottomRef = useRef(null);
   const abortRef = useRef(null);
   const recognitionRef = useRef(null);
+  const wantMicRef = useRef(false);      // true while the user wants the mic on
+  const committedRef = useRef("");       // text already confirmed before the current listening session
+  const sessionTextRef = useRef("");     // what the current listening session has heard so far
 
   const welcome = (name) => ({
     role: "assistant",
@@ -347,7 +370,10 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  useEffect(() => () => recognitionRef.current?.abort(), []);
+  useEffect(() => () => {
+    wantMicRef.current = false;
+    recognitionRef.current?.abort();
+  }, []);
 
   const selectChat = async (id) => {
     if (streaming) return;
@@ -411,6 +437,7 @@ export default function App() {
       { id: assistantId, role: "assistant", content: "" },
     ]);
     setInput("");
+    wantMicRef.current = false;
     recognitionRef.current?.abort();
     setListening(false);
     setLoading(true);
@@ -496,41 +523,76 @@ export default function App() {
 
   const stopGenerating = () => abortRef.current?.abort();
 
-  // Mic: speech is typed into the message box live, so the user can edit before sending
+  // Mic: click once to start, click again to stop. Speech is typed into the
+  // message box live, so the user can edit it before pressing send.
   const toggleMic = () => {
     if (!SpeechRecognition) return;
+
+    // second click: stop listening (anything already heard stays in the box)
     if (listening) {
+      wantMicRef.current = false;
       recognitionRef.current?.stop();
+      setListening(false);
       return;
     }
 
     const rec = new SpeechRecognition();
     rec.lang = SPEECH_LANG;
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = true; // keep listening until the user clicks the mic again
 
-    const base = input.trim() ? input.trim() + " " : "";
+    committedRef.current = input.trim() ? input.trim() + " " : "";
+    sessionTextRef.current = "";
+    wantMicRef.current = true;
+
     rec.onresult = (e) => {
+      if (recognitionRef.current !== rec) return;
       let transcript = "";
       for (let i = 0; i < e.results.length; i++) transcript += e.results[i][0].transcript;
-      setInput(base + transcript);
+      sessionTextRef.current = transcript;
+      setInput(committedRef.current + transcript);
     };
+
     rec.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return; // normal; onend decides what's next
+      wantMicRef.current = false;
       setListening(false);
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        setMessages(prev => [...prev, {
-          role: "assistant",
-          content: "⚠️ Microphone access is blocked. Allow the microphone for this site in your browser settings and try again.",
-        }]);
+      const reasons = {
+        "not-allowed": "Microphone access is blocked. Allow the microphone for this site in your browser settings and try again.",
+        "service-not-allowed": "Microphone access is blocked. Allow the microphone for this site in your browser settings and try again.",
+        "audio-capture": "No microphone was found on this device.",
+        "network": "The speech service could not be reached. Check your internet connection.",
+      };
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        content: `⚠️ ${reasons[e.error] || "Voice input stopped unexpectedly."}`,
+      }]);
+    };
+
+    rec.onend = () => {
+      if (recognitionRef.current !== rec) return;
+      if (!wantMicRef.current) {
+        setListening(false);
+        return;
+      }
+      // The browser ends a session by itself after a pause - quietly start the next one
+      const said = sessionTextRef.current.trim();
+      if (said) committedRef.current += said + " ";
+      sessionTextRef.current = "";
+      try {
+        rec.start();
+      } catch (err) {
+        wantMicRef.current = false;
+        setListening(false);
       }
     };
-    rec.onend = () => setListening(false);
 
     recognitionRef.current = rec;
     try {
       rec.start();
       setListening(true);
     } catch (err) {
+      wantMicRef.current = false;
       setListening(false);
     }
   };
@@ -646,7 +708,7 @@ export default function App() {
         <footer className="input-area">
           <textarea
             className="input"
-            placeholder={listening ? "Listening… speak now" : "Message Shiva... (Enter to send, Shift+Enter for new line)"}
+            placeholder={listening ? "Listening… click the mic again to stop" : "Message Shiva... (Enter to send, Shift+Enter for new line)"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKey}
@@ -657,8 +719,9 @@ export default function App() {
               className={`mic-btn ${listening ? "listening" : ""}`}
               onClick={toggleMic}
               title={listening ? "Stop listening" : "Speak your message"}
+              aria-label={listening ? "Stop listening" : "Start voice input"}
             >
-              🎤
+              {listening ? <StopSquareIcon /> : <MicIcon />}
             </button>
           )}
           {streaming ? (
